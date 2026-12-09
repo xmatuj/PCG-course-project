@@ -251,69 +251,86 @@ namespace Mayorov_Matvey_PRI_123_course
             }
         }
 
-        private void DrawRasterPanel(float x0, float w, bool filtered)
-        {
-            float H = AnT.Height;
-            Gl.glScissor((int)x0, 0, (int)w, (int)H);
-            uint sky = filtered ? TexF("sky") : TexN("sky");
-            uint grass = filtered ? TexF("grass") : TexN("grass");
-            float ground = H * 0.35f;
-            DrawBg(sky, x0, ground, w, H - ground, 1f, 1f, 0.55f, 0.78f, 1f);
-            DrawBg(grass, x0, 0, w, ground, 4f, 1f, 0.3f, 0.7f, 0.3f);
-
-            float size = 150f;
-            float sx = x0 + (animTime * 110f) % (w + size * 2f) - size;
-            float sy = ground + 50f + (float)Math.Sin(animTime * 3f) * 25f;
-            float center = sx + size / 2f;
-
-            // «угощения» вдоль земли — загораются, когда воробей пролетел мимо
-            for (int k = 0; k < 8; k++)
-            {
-                float mx = x0 + w * (k + 1) / 9f;
-                float[] f = stations[k].food;
-                bool lit = center > mx;
-                Gl.glColor3f(lit ? f[0] : f[0] * 0.4f, lit ? f[1] : f[1] * 0.4f, lit ? f[2] : f[2] * 0.4f);
-                Gl.glBegin(Gl.GL_QUADS);
-                Gl.glVertex2f(mx - 11, ground - 30); Gl.glVertex2f(mx + 11, ground - 30);
-                Gl.glVertex2f(mx + 11, ground - 8); Gl.glVertex2f(mx - 11, ground - 8);
-                Gl.glEnd();
-            }
-
-            uint[] frames = filtered ? spriteTexturesWatercolor : spriteTextures;
-            if (frames != null && frames.Length > 0)
-            {
-                Gl.glEnable(Gl.GL_TEXTURE_2D);
-                Gl.glBindTexture(Gl.GL_TEXTURE_2D, frames[currentSpriteFrame % frames.Length]);
-                Gl.glColor3f(1f, 1f, 1f);
-                Gl.glBegin(Gl.GL_QUADS);
-                Gl.glTexCoord2f(0, 0); Gl.glVertex2f(sx, sy);
-                Gl.glTexCoord2f(1, 0); Gl.glVertex2f(sx + size, sy);
-                Gl.glTexCoord2f(1, 1); Gl.glVertex2f(sx + size, sy + size);
-                Gl.glTexCoord2f(0, 1); Gl.glVertex2f(sx, sy + size);
-                Gl.glEnd();
-                Gl.glDisable(Gl.GL_TEXTURE_2D);
-            }
-            else FillCircle(center, sy + size / 2f, 30f, 0.6f, 0.4f, 0.2f);
-        }
+        private readonly string[] iconKeys = { "lion", "fox", "walrus", "elephant", "crane", "rhino", "kangaroo", "bear", "crocodile" };
+        private int rasterActive = 0;
 
         private void Draw2DRasterScene()
         {
             Begin2D();
-            float W = AnT.Width, H = AnT.Height, half = W / 2f;
-            Gl.glEnable(Gl.GL_SCISSOR_TEST);
-            DrawRasterPanel(0f, half, false);
-            DrawRasterPanel(half, W - half, true);
-            Gl.glDisable(Gl.GL_SCISSOR_TEST);
+            float W = AnT.Width, H = AnT.Height;
+            float ground = H * 0.38f;
 
-            Gl.glLineWidth(3f); Gl.glColor3f(0.1f, 0.1f, 0.1f);
-            Gl.glBegin(Gl.GL_LINES); Gl.glVertex2f(half, 0); Gl.glVertex2f(half, H); Gl.glEnd();
-            Gl.glLineWidth(1f);
+            // фон: небо и трава (с фильтром или без — по флагу)
+            DrawBg(Tex("sky"), 0, ground - 10f, W, H - ground + 10f, 1f, 1f, 0.55f, 0.78f, 1f);
+            DrawBg(Tex("grass"), 0, 0, W, ground, 6f, 1.5f, 0.3f, 0.7f, 0.3f);
 
-            TexInfo a = GetTextTex("Оригинал", 220, 20f);
-            DrawTex2D(a.id, 20f, H - a.h - 40f, a.w, a.h);
-            TexInfo b = GetTextTex("Акварелизация (вариант 10)", 320, 20f);
-            DrawTex2D(b.id, half + 20f, H - b.h - 40f, b.w, b.h);
-            DrawHud();
+            float slot = W / 9f;
+            float isz = Math.Min(slot * 0.85f, H * 0.2f);
+            float baseY = ground * 0.5f - isz / 2f;
+            float size = Math.Min(140f, H * 0.24f);
+
+            // движение воробья слева направо, цикл 24 секунды
+            float phase = (animTime / 24f) % 1f;
+            float center = -size / 2f + phase * (W + size);
+            float sy = ground + 25f + (float)Math.Sin(animTime * 3f) * 18f;
+
+            // над какой иконкой сейчас воробей
+            int best = -1; float bestF = 0f;
+            for (int k = 0; k < 9; k++)
+            {
+                float f = 1f - Math.Abs(center - slot * (k + 0.5f)) / (slot * 0.5f);
+                if (f > bestF) { bestF = f; best = k; }
+            }
+            if (best >= 0)
+            {
+                rasterActive = best;
+                sy += best == 8 ? bestF * 90f : -bestF * 70f; // к еде — вниз, от крокодила — вверх
+            }
+
+            // иконки животных
+            for (int k = 0; k < 9; k++)
+            {
+                float cx = slot * (k + 0.5f);
+                float f = (k == best) ? bestF : 0f;
+                float hop = 0f, shake = 0f, sc = 1f;
+                if (f > 0f)
+                {
+                    hop = (float)Math.Abs(Math.Sin(animTime * 8f)) * isz * 0.3f * f;
+                    sc = 1f + 0.2f * f;
+                    if (k == 8) shake = (float)Math.Sin(animTime * 45f) * 7f * f;
+                }
+                float w = isz * sc;
+                float iy = baseY + hop - (w - isz) / 2f;
+
+                if (f > 0f) FillCircle(cx, baseY + isz / 2f + hop, w * 0.62f, 1f, 0.95f, 0.45f);
+
+                uint id = Tex("icon_" + iconKeys[k]);
+                if (id != 0) DrawTex2D(id, cx - w / 2f + shake, iy, w, w);
+                else
+                {
+                    float[] fc = stations[k].food;
+                    FillCircle(cx, baseY + isz / 2f + hop, isz / 2f, fc[0], fc[1], fc[2]);
+                }
+
+                TexInfo nt = GetTextTex(stations[k].name, (int)slot - 6, 15f);
+                DrawTex2D(nt.id, cx - nt.w / 2f, baseY - nt.h - 4f, nt.w, nt.h);
+            }
+
+            // спрайт воробья (кадры атласа; оригинал или акварелизация)
+            uint[] frames = filterEnabled ? spriteTexturesWatercolor : spriteTextures;
+            if (frames != null && frames.Length > 0)
+                DrawTex2D(frames[currentSpriteFrame % frames.Length], center - size / 2f, sy, size, size);
+            else
+                FillCircle(center, sy + size / 2f, 30f, 0.6f, 0.4f, 0.2f);
+
+            // строка стихотворения
+            string cap = phase < 0.03f ? "Где обедал, воробей? В зоопарке у зверей." : stations[rasterActive].line;
+            TexInfo ct = GetTextTex(cap, (int)Math.Max(300f, Math.Min(W - 40f, 800f)), 24f);
+            DrawTex2D(ct.id, (W - ct.w) / 2f, H - ct.h - 14f, ct.w, ct.h);
+
+            TexInfo ht = GetTextTex("Растровая сцена. Фильтр «акварелизация»: " + (filterEnabled ? "включён" : "выключен") + " (клавиша F)",
+                                    (int)Math.Min(W - 20f, 760f), 14f);
+            DrawTex2D(ht.id, 10f, 6f, ht.w, ht.h);
         }
     }
 }

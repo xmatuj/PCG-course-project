@@ -71,7 +71,11 @@ namespace Mayorov_Matvey_PRI_123_course
                 Gl.glPushMatrix(); Gl.glTranslatef(s * 0.13f, 0.7f, 1.5f); Gl.glRotatef(90f, 1, 0, 0);
                 Glut.glutSolidCone(0.045, 0.45, 8, 2); Gl.glPopMatrix();
             }
-            Eyes(0, 1.1f, 1.2f, 0.2f, 0.05f);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                Col(1f, 1f, 1f); Sph(s * 0.18f, 1.07f, 1.36f, 0.08f, 0.08f, 0.08f);
+                Col(0.05f, 0.05f, 0.05f); Sph(s * 0.18f, 1.07f, 1.42f, 0.045f, 0.045f, 0.045f);
+            }
             Col(0.5f, 0.35f, 0.25f);
             for (int s = -1; s <= 1; s += 2)
             {
@@ -123,9 +127,12 @@ namespace Mayorov_Matvey_PRI_123_course
             Gl.glRotatef(-70f + peck * 2.5f, 1, 0, 0);
             Col(0.95f, 0.95f, 0.95f); Glu.gluCylinder(quadric, 0.04, 0.04, 0.8, 8, 1);
             Gl.glTranslatef(0, 0, 0.8f);
-            Sph(0, 0, 0, 0.08f, 0.08f, 0.08f);
+            Sph(0, 0, 0, 0.09f, 0.09f, 0.09f);
             Col(0.9f, 0.6f, 0.1f); Glut.glutSolidCone(0.04, 0.35, 8, 2);
-            Col(0.9f, 0.1f, 0.1f); Sph(0, 0.06f, 0.0f, 0.05f, 0.03f, 0.05f);
+            Col(0.9f, 0.1f, 0.1f); Sph(0, 0.07f, 0.0f, 0.05f, 0.03f, 0.05f);
+            Col(0.05f, 0.05f, 0.05f);
+            Sph(-0.075f, 0.03f, 0.03f, 0.03f, 0.03f, 0.03f);
+            Sph(0.075f, 0.03f, 0.03f, 0.03f, 0.03f, 0.03f);
             Gl.glPopMatrix();
         }
 

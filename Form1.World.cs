@@ -162,6 +162,7 @@ namespace Mayorov_Matvey_PRI_123_course
                 if (b.z > lim) { b.z = lim; if (b.vz > 0) b.vz = -b.vz * 0.8f; }
                 if (b.z < -lim) { b.z = -lim; if (b.vz < 0) b.vz = -b.vz * 0.8f; }
 
+                CollideWithBowl(b);
                 // препятствия (бесконечная масса)
                 foreach (float[] o in obstacles)
                 {
@@ -215,6 +216,47 @@ namespace Mayorov_Matvey_PRI_123_course
                         }
                     }
                 }
+        }
+
+        // Положение и масштаб «золотой миски» (общие для рисования и физики)
+        private void GetBowlPose(out float cx, out float cy, out float cz, out float sc)
+        {
+            sc = bowlScale * 0.8f;
+            float lift = 0f;
+            if (combActive)
+            {
+                float k = (float)Math.Sin(Math.PI * combT);
+                lift = k * 2f;
+                sc *= 1f + 0.8f * k;
+            }
+            cx = 6.5f; cz = 8.5f; cy = 0.6f + lift; // cy — высота точки вращения
+        }
+
+        // Миска — неподвижное препятствие с бесконечной массой (сфера, пересчитывается каждый шаг)
+        private void CollideWithBowl(Body b)
+        {
+            float px, py, pz, sc;
+            GetBowlPose(out px, out py, out pz, out sc);
+            float cy = py + 0.05f * sc;
+            float R = 1.05f * sc;
+
+            float dx = b.x - px, dy = b.y - cy, dz = b.z - pz;
+            if (dy < 0f) dy = 0f; // ниже центра выталкиваем только вбок
+            float dist = (float)Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            float rr = R + b.r;
+            if (dist >= rr || dist < 1e-4f) return;
+
+            float nx = dx / dist, ny = dy / dist, nz = dz / dist;
+            float push = rr - dist;
+            b.x += nx * push; b.y += ny * push; b.z += nz * push;
+
+            float vn = b.vx * nx + b.vy * ny + b.vz * nz;
+            if (vn < 0f)
+            {
+                b.vx -= 1.8f * vn * nx; b.vy -= 1.8f * vn * ny; b.vz -= 1.8f * vn * nz;
+                b.squash = Math.Max(b.squash, Math.Min(0.6f, -vn * 0.1f));
+                if (-vn > 2f) { PlaySfx("hit"); Emit(b.x, b.y, b.z, 5, 1f, 0.85f, 0.3f, 1.2f); }
+            }
         }
 
         // === Сюжет ===

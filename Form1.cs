@@ -64,6 +64,7 @@ namespace Mayorov_Matvey_PRI_123_course
         {
             InitializeComponent();
             AnT.StencilBits = 8;
+            AnT.DepthBits = 24;
             AnT.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Bottom | AnchorStyles.Right;
             AnT.InitializeContexts();
 

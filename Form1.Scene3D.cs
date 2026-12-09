@@ -111,7 +111,7 @@ namespace Mayorov_Matvey_PRI_123_course
             Gl.glMatrixMode(Gl.GL_PROJECTION);
             Gl.glLoadIdentity();
             double aspect = (double)W / H;
-            if (perspective) Glu.gluPerspective(45.0, aspect, 0.1, 300.0);
+            if (perspective) Glu.gluPerspective(45.0, aspect, 0.5, 300.0);
             else
             {
                 double hh = camDist * 0.42;
@@ -184,7 +184,7 @@ namespace Mayorov_Matvey_PRI_123_course
 
             UseTexOrCol("brick", 0.7f, 0.6f, 0.5f);
             Gl.glPushMatrix();
-            Gl.glTranslatef(0, 0.02f, 0);
+            Gl.glTranslatef(0, 0.06f, 0);
             Gl.glRotatef(-90f, 1, 0, 0);
             Glu.gluDisk(quadric, 0, 2.8, 32, 1);
             Gl.glPopMatrix();
@@ -209,7 +209,7 @@ namespace Mayorov_Matvey_PRI_123_course
             Gl.glStencilOp(Gl.GL_KEEP, Gl.GL_KEEP, Gl.GL_INCR);
             Gl.glColor4f(0f, 0f, 0f, 0.45f);
             Gl.glPushMatrix();
-            Gl.glTranslatef(0f, 0.03f, 0f);
+            Gl.glTranslatef(0f, 0.01f, 0f);
             Gl.glMultMatrixf(m);
             DrawDynamicObjects();
             Gl.glPopMatrix();
@@ -311,10 +311,10 @@ namespace Mayorov_Matvey_PRI_123_course
             UseTexOrCol("brick", 0.6f, 0.55f, 0.5f);
             Gl.glNormal3f(0, 1, 0);
             Gl.glBegin(Gl.GL_QUADS);
-            Gl.glTexCoord2f(0, 0); Gl.glVertex3f(-1.5f, 0.03f, 1.5f);
-            Gl.glTexCoord2f(2, 0); Gl.glVertex3f(1.5f, 0.03f, 1.5f);
-            Gl.glTexCoord2f(2, 2); Gl.glVertex3f(1.5f, 0.03f, -1.5f);
-            Gl.glTexCoord2f(0, 2); Gl.glVertex3f(-1.5f, 0.03f, -1.5f);
+            Gl.glTexCoord2f(0, 0); Gl.glVertex3f(-1.5f, 0.08f, 1.5f);
+            Gl.glTexCoord2f(2, 0); Gl.glVertex3f(1.5f, 0.08f, 1.5f);
+            Gl.glTexCoord2f(2, 2); Gl.glVertex3f(1.5f, 0.08f, -1.5f);
+            Gl.glTexCoord2f(0, 2); Gl.glVertex3f(-1.5f, 0.08f, -1.5f);
             Gl.glEnd();
 
             if (s.type == 0)
@@ -324,25 +324,21 @@ namespace Mayorov_Matvey_PRI_123_course
                 Gl.glPushMatrix(); Gl.glTranslatef(1.4f, 1.2f, 0f); TexBox(0.2f, 2.4f, 2.8f, 1.5f, 1.5f); Gl.glPopMatrix();
                 NoTex();
                 Col(0.3f, 0.3f, 0.35f);
-                for (int k = -4; k <= 4; k++) CylY(k * 0.34f, 0f, 1.45f, 0.035f, 2.4f);
+                for (int k = -4; k <= 4; k++) CylY(k * 0.34f, 0.08f, 1.45f, 0.035f, 2.4f);
                 Box(0, 2.4f, 1.45f, 3.0f, 0.1f, 0.1f);
             }
             else if (s.type == 2)
             {
+                // задняя и боковые стены
+                Gl.glPushMatrix(); Gl.glTranslatef(0, 1.2f, -1.4f); TexBox(3.0f, 2.4f, 0.2f, 2f, 1.5f); Gl.glPopMatrix();
+                Gl.glPushMatrix(); Gl.glTranslatef(-1.4f, 1.2f, 0f); TexBox(0.2f, 2.4f, 2.8f, 1.5f, 1.5f); Gl.glPopMatrix();
+                Gl.glPushMatrix(); Gl.glTranslatef(1.4f, 1.2f, 0f); TexBox(0.2f, 2.4f, 2.8f, 1.5f, 1.5f); Gl.glPopMatrix();
+                // передняя деревянная ограда
                 UseTexOrCol("wood", 0.55f, 0.35f, 0.15f);
                 for (int r = 0; r < 2; r++)
-                {
-                    float y = 0.45f + r * 0.5f;
-                    Box(0, y, 1.45f, 3.0f, 0.08f, 0.07f);
-                    Box(-1.45f, y, 0, 0.07f, 0.08f, 3.0f);
-                    Box(1.45f, y, 0, 0.07f, 0.08f, 3.0f);
-                }
+                    Box(0, 0.45f + r * 0.5f, 1.45f, 3.0f, 0.08f, 0.07f);
                 for (int k = -1; k <= 1; k++)
-                {
                     Box(k * 1.45f, 0.5f, 1.45f, 0.12f, 1.0f, 0.12f);
-                    Box(-1.45f, 0.5f, k * 1.45f, 0.12f, 1.0f, 0.12f);
-                    Box(1.45f, 0.5f, k * 1.45f, 0.12f, 1.0f, 0.12f);
-                }
                 NoTex();
             }
             else // бассейн / пруд
@@ -503,16 +499,11 @@ namespace Mayorov_Matvey_PRI_123_course
         // золотая миска — объект независимых геометрических преобразований
         private void DrawShowcaseBowl()
         {
+            float cx, cy, cz, sc;
+            GetBowlPose(out cx, out cy, out cz, out sc);
             Gl.glPushMatrix();
-            Gl.glTranslatef(6.5f, 0.6f, 8.5f);
-            float sc = bowlScale * 0.8f;
-            if (combActive)
-            {
-                float k = (float)Math.Sin(Math.PI * combT);
-                Gl.glTranslatef(0f, k * 2f, 0f);
-                Gl.glRotatef(360f * combT, 1, 1, 0);
-                sc *= 1f + 0.8f * k;
-            }
+            Gl.glTranslatef(cx, cy, cz);
+            if (combActive) Gl.glRotatef(360f * combT, 1, 1, 0);
             Gl.glRotatef(bowlRotY, 0, 1, 0);
             Gl.glRotatef(bowlRotX, 1, 0, 0);
             Gl.glScalef(sc, sc, sc);

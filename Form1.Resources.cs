@@ -34,34 +34,40 @@ namespace Mayorov_Matvey_PRI_123_course
             return null;
         }
 
+        private void LoadOneTexture(string key, bool repeat, bool limit512)
+        {
+            string path = FindImage(key);
+            if (path == null) return;
+            try
+            {
+                using (Bitmap src = new Bitmap(path))
+                {
+                    int w = src.Width, h = src.Height;
+                    float k = limit512 ? Math.Min(1f, 512f / Math.Max(w, h)) : 1f;
+                    int nw = Math.Max(2, (int)(w * k)), nh = Math.Max(2, (int)(h * k));
+                    using (Bitmap small = new Bitmap(nw, nh, PixelFormat.Format32bppArgb))
+                    {
+                        using (Graphics g = Graphics.FromImage(small))
+                        {
+                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            g.DrawImage(src, new Rectangle(0, 0, nw, nh));
+                        }
+                        byte[] bgra = GetBgra(small);
+                        texN[key] = UploadBgra(bgra, nw, nh, repeat);
+                        texF[key] = UploadBgra(WatercolorBgra(bgra, nw, nh), nw, nh, repeat);
+                    }
+                }
+            }
+            catch (Exception ex) { MessageBox.Show("Ошибка текстуры " + key + ": " + ex.Message); }
+        }
+
         private void LoadAllTextures()
         {
             foreach (string name in new string[] { "grass", "brick", "wood", "sky", "water", "skin" })
-            {
-                string path = FindImage(name);
-                if (path == null) continue;
-                try
-                {
-                    using (Bitmap src = new Bitmap(path))
-                    {
-                        int w = src.Width, h = src.Height;
-                        float k = Math.Min(1f, 512f / Math.Max(w, h));
-                        int nw = Math.Max(2, (int)(w * k)), nh = Math.Max(2, (int)(h * k));
-                        using (Bitmap small = new Bitmap(nw, nh, PixelFormat.Format32bppArgb))
-                        {
-                            using (Graphics g = Graphics.FromImage(small))
-                            {
-                                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                                g.DrawImage(src, new Rectangle(0, 0, nw, nh));
-                            }
-                            byte[] bgra = GetBgra(small);
-                            texN[name] = UploadBgra(bgra, nw, nh, true);
-                            texF[name] = UploadBgra(WatercolorBgra(bgra, nw, nh), nw, nh, true);
-                        }
-                    }
-                }
-                catch (Exception ex) { MessageBox.Show("Ошибка текстуры " + name + ": " + ex.Message); }
-            }
+                LoadOneTexture(name, true, true);
+
+            foreach (string name in iconKeys)
+                LoadOneTexture("icon_" + name, false, false);
 
             using (Bitmap fb = CreateFractalBitmap(256))
                 fractalTex = UploadBgra(GetBgra(fb), fb.Width, fb.Height, false);
