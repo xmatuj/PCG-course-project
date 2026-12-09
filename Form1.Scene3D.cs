@@ -136,8 +136,8 @@ namespace Mayorov_Matvey_PRI_123_course
             SetupLights();
             shadowPass = false;
             DrawGround();
-            if (shadowsEnabled) DrawShadows();
             DrawStaticScene();
+            if (shadowsEnabled) DrawShadows();
             DrawDynamicObjects();
             DrawParticles();
             DrawMarkers();
@@ -191,29 +191,97 @@ namespace Mayorov_Matvey_PRI_123_course
             NoTex();
         }
 
-        // === Тени: проекция на плоскость y = 0 (с трафаретом против двойного затемнения) ===
+        private bool skipWalledAnimals = false;
+
+        // Матрица проекции тени на произвольную плоскость ax+by+cz+d=0 от источника L (x,y,z,1)
+        private float[] ShadowMatrix(float a, float b, float c, float d, float[] L)
+        {
+            float dot = a * L[0] + b * L[1] + c * L[2] + d * L[3];
+            float[] m = new float[16];
+            m[0] = dot - L[0] * a; m[4] = -L[0] * b; m[8] = -L[0] * c; m[12] = -L[0] * d;
+            m[1] = -L[1] * a; m[5] = dot - L[1] * b; m[9] = -L[1] * c; m[13] = -L[1] * d;
+            m[2] = -L[2] * a; m[6] = -L[2] * b; m[10] = dot - L[2] * c; m[14] = -L[2] * d;
+            m[3] = -L[3] * a; m[7] = -L[3] * b; m[11] = -L[3] * c; m[15] = dot - L[3] * d;
+            return m;
+        }
+
+        // Положение источника света в локальных координатах вольера
+        private float[] ToLocal(Station s, float[] L)
+        {
+            float ang = s.rotY * (float)Math.PI / 180f;
+            float x = L[0] - s.x, z = L[2] - s.z;
+            float cs = (float)Math.Cos(ang), sn = (float)Math.Sin(ang);
+            return new float[] { cs * x - sn * z, L[1], sn * x + cs * z, 1f };
+        }
+
+        // Каждая плоскость тени использует свой бит трафарета: тень не затемняется дважды
+        private void ShadowStencil(int bit)
+        {
+            Gl.glStencilMask(bit);
+            Gl.glStencilFunc(Gl.GL_EQUAL, 0, bit);
+            Gl.glStencilOp(Gl.GL_KEEP, Gl.GL_KEEP, Gl.GL_INVERT);
+        }
+
+        // Тень животного из вольера на заданную плоскость, обрезанная по границам этой плоскости
+        private void WalledShadow(int i, int bit, float a, float b, float c, float d, float lift, double[][] clips, float[] Ll)
+        {
+            if (a * Ll[0] + b * Ll[1] + c * Ll[2] + d <= 0.05f) return; // свет за плоскостью
+            Station s = stations[i];
+            ShadowStencil(bit);
+            Gl.glPushMatrix();
+            Gl.glTranslatef(s.x, 0f, s.z);
+            Gl.glRotatef(s.rotY, 0, 1, 0);
+            for (int k = 0; k < clips.Length; k++)
+            {
+                Gl.glClipPlane(Gl.GL_CLIP_PLANE0 + k, clips[k]);
+                Gl.glEnable(Gl.GL_CLIP_PLANE0 + k);
+            }
+            Gl.glTranslatef(0f, lift, 0f);
+            Gl.glMultMatrixf(ShadowMatrix(a, b, c, d, Ll));
+            DrawAnimal(i);
+            Gl.glPopMatrix();
+            for (int k = 0; k < clips.Length; k++) Gl.glDisable(Gl.GL_CLIP_PLANE0 + k);
+        }
+
         private void DrawShadows()
         {
-            float[] L = lightPos[0];
-            float ly = Math.Max(L[1], 1f);
-            float[] m = new float[16];
-            m[0] = ly; m[4] = -L[0];
-            m[6] = -L[2]; m[10] = ly;
-            m[7] = -1f; m[15] = ly;
+            float[] Lg = new float[] { lightPos[0][0], Math.Max(lightPos[0][1], 1f), lightPos[0][2], 1f };
 
             shadowPass = true;
             Gl.glDisable(Gl.GL_LIGHTING);
             Gl.glDisable(Gl.GL_TEXTURE_2D);
+            Gl.glDepthMask(Gl.GL_FALSE);
             Gl.glEnable(Gl.GL_STENCIL_TEST);
-            Gl.glStencilFunc(Gl.GL_EQUAL, 0, 1);
-            Gl.glStencilOp(Gl.GL_KEEP, Gl.GL_KEEP, Gl.GL_INCR);
             Gl.glColor4f(0f, 0f, 0f, 0.45f);
+
+            // 1) тени на земле от всех объектов, кроме животных в вольерах со стенами
+            ShadowStencil(1);
+            skipWalledAnimals = true;
             Gl.glPushMatrix();
-            Gl.glTranslatef(0f, 0.01f, 0f);
-            Gl.glMultMatrixf(m);
+            Gl.glTranslatef(0f, 0.1f, 0f);
+            Gl.glMultMatrixf(ShadowMatrix(0f, 1f, 0f, 0f, Lg));
             DrawDynamicObjects();
             Gl.glPopMatrix();
+            skipWalledAnimals = false;
+
+            // 2) животные в вольерах: тень на полу, задней и боковых стенах (с обрезкой по стенам)
+            double[] xMin = { 1, 0, 0, 1.3 }, xMax = { -1, 0, 0, 1.3 };
+            double[] zMin = { 0, 0, 1, 1.3 }, zMaxSide = { 0, 0, -1, 1.4 };
+            double[] yMin = { 0, 1, 0, -0.09 }, yMax = { 0, -1, 0, 2.4 };
+            for (int i = 0; i < 8; i++)
+            {
+                Station s = stations[i];
+                if (s.type != 0 && s.type != 2) continue;
+                float[] Ll = ToLocal(s, Lg);
+                WalledShadow(i, 1, 0f, 1f, 0f, 0f, 0.1f, new double[][] { xMin, xMax, zMin }, Ll);              // пол
+                WalledShadow(i, 2, 0f, 0f, 1f, 1.285f, 0f, new double[][] { xMin, xMax, yMin, yMax }, Ll);     // задняя стена
+                WalledShadow(i, 4, 1f, 0f, 0f, 1.285f, 0f, new double[][] { zMin, zMaxSide, yMin, yMax }, Ll); // левая стена
+                WalledShadow(i, 8, -1f, 0f, 0f, 1.285f, 0f, new double[][] { zMin, zMaxSide, yMin, yMax }, Ll); // правая стена
+            }
+
+            Gl.glStencilMask(0xFF);
             Gl.glDisable(Gl.GL_STENCIL_TEST);
+            Gl.glDepthMask(Gl.GL_TRUE);
             shadowPass = false;
             if (lightingEnabled) Gl.glEnable(Gl.GL_LIGHTING);
             Gl.glColor4f(1f, 1f, 1f, 1f);
@@ -352,12 +420,22 @@ namespace Mayorov_Matvey_PRI_123_course
                 Glut.glutSolidTorus(0.12, R, 8, 28); Gl.glPopMatrix();
                 NoTex();
             }
+            Gl.glPopMatrix();
+            DrawSign(s);
+        }
 
-            // табличка с названием
+        private void DrawSign(Station s)
+        {
+            Gl.glPushMatrix();
+            Gl.glTranslatef(s.x, 0f, s.z);
+            Gl.glRotatef(s.rotY, 0, 1, 0);
+
             NoTex();
             Col(0.4f, 0.25f, 0.1f);
-            CylY(1.0f, 0f, 2.0f, 0.05f, 1.5f);
-            DrawTextQuad3D(s.name, 1.0f, 1.45f, 2.0f, 1.5f, 0.5f, 256, 34f);
+            CylY(1.0f, 0f, 1.95f, 0.05f, 1.4f);            // столбик сзади
+            Box(1.0f, 1.45f, 2.0f, 1.6f, 0.55f, 0.06f);    // доска
+            DrawTextQuad3D(s.name, 1.0f, 1.45f, 2.04f, 1.5f, 0.5f, 256, 34f); // текст перед доской
+
             Gl.glPopMatrix();
         }
 
@@ -366,11 +444,15 @@ namespace Mayorov_Matvey_PRI_123_course
         {
             for (int i = 0; i < 8; i++)
             {
-                Gl.glPushMatrix();
-                Gl.glTranslatef(stations[i].x, 0, stations[i].z);
-                Gl.glRotatef(stations[i].rotY, 0, 1, 0);
-                DrawAnimal(i);
-                Gl.glPopMatrix();
+                bool walled = stations[i].type == 0 || stations[i].type == 2;
+                if (!(shadowPass && skipWalledAnimals && walled))
+                {
+                    Gl.glPushMatrix();
+                    Gl.glTranslatef(stations[i].x, 0, stations[i].z);
+                    Gl.glRotatef(stations[i].rotY, 0, 1, 0);
+                    DrawAnimal(i);
+                    Gl.glPopMatrix();
+                }
                 DrawBowlAtStation(i);
             }
             DrawShowcaseBowl();
