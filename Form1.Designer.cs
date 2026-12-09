@@ -93,7 +93,7 @@
             this.справкаToolStripMenuItem});
             this.menuStrip1.Location = new System.Drawing.Point(0, 0);
             this.menuStrip1.Name = "menuStrip1";
-            this.menuStrip1.Size = new System.Drawing.Size(1264, 24);
+            this.menuStrip1.Size = new System.Drawing.Size(1311, 24);
             this.menuStrip1.TabIndex = 1;
             this.menuStrip1.Text = "menuStrip1";
             // 
@@ -238,9 +238,9 @@
             this.toolStripLabelMouseY,
             this.toolStripLabelFPS,
             this.toolStripLabelScene});
-            this.toolStrip1.Location = new System.Drawing.Point(1068, 24);
+            this.toolStrip1.Location = new System.Drawing.Point(1063, 24);
             this.toolStrip1.Name = "toolStrip1";
-            this.toolStrip1.Size = new System.Drawing.Size(196, 657);
+            this.toolStrip1.Size = new System.Drawing.Size(248, 657);
             this.toolStrip1.TabIndex = 2;
             this.toolStrip1.Text = "toolStrip1";
             this.toolStrip1.ItemClicked += new System.Windows.Forms.ToolStripItemClickedEventHandler(this.toolStrip1_ItemClicked);
@@ -353,7 +353,7 @@
             // 
             this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            this.ClientSize = new System.Drawing.Size(1264, 681);
+            this.ClientSize = new System.Drawing.Size(1311, 681);
             this.Controls.Add(this.toolStrip1);
             this.Controls.Add(this.AnT);
             this.Controls.Add(this.menuStrip1);

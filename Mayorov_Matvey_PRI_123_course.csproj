@@ -65,6 +65,21 @@
     <Compile Include="Form1.Designer.cs">
       <DependentUpon>Form1.cs</DependentUpon>
     </Compile>
+    <Compile Include="Form1.Models.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Form1.Resources.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Form1.Scene2D.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Form1.Scene3D.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Form1.World.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Program.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <EmbeddedResource Include="Form1.resx">

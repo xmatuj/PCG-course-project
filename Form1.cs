@@ -1,641 +1,481 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.ComponentModel;
-using System.Data;
+using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Imaging;
-using System.Linq;
-using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Tao.OpenGl;
 using Tao.FreeGlut;
-using Tao.Platform.Windows;
-using System.IO;
+using static System.Windows.Forms.VisualStyles.VisualStyleElement.Tab;
 
 namespace Mayorov_Matvey_PRI_123_course
 {
     public partial class Form1 : Form
     {
-        // === Камера ===
-        private float camX = 0.0f;
-        private float camY = 8.0f;
-        private float camZ = 20.0f;
-        private float camAngleX = 0.0f;
-        private float camAngleY = 0.0f;
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int vKey);
 
-        // === Мышь ===
-        private float Mcoord_X = 0.0f;
-        private float Mcoord_Y = 0.0f;
-        private bool isMouseDown = false;
+        private bool Down(Keys k)
+        {
+            return Form.ActiveForm == this && (GetAsyncKeyState((int)k) & 0x8000) != 0;
+        }
 
-        // === Сцена ===
-        private int currentScene = 0;   // 0 — 3D, 1 — 2D-векторная, 2 — 2D-растровая
-        private readonly string[] sceneNames = { "3D (Зоопарк)", "2D-Векторная (Безье)", "2D-Растровая (Спрайт)" };
-
-        // === Флаги режимов ===
-        private bool animationEnabled = true;
-        private bool lightingEnabled = true;
-
-        // === Таймер и FPS ===
-        private int frameCount = 0;
-        private int fps = 0;
-        private float time = 0.0f;
-
-        // === Инициализация OpenGL ===
+        // === Сцена и режимы ===
+        private int currentScene = 0;
+        private readonly string[] sceneNames = { "3D (Зоопарк)", "2D-векторная (Безье, фрактал)", "2D-растровая (спрайт, фильтр)" };
+        private bool animationEnabled = true, lightingEnabled = true, shadowsEnabled = true, perspective = true;
+        private bool particlesEnabled = true, soundEnabled = true, filterEnabled = true;
         private bool glInitialized = false;
-
-        // Позиция и направление воробья
-        private float sparrowX = 0.0f;
-        private float sparrowY = 2.0f;
-        private float sparrowZ = 0.0f;
-        private float sparrowAngle = 0.0f;
-        private float sparrowTargetAngle = 0.0f;
-
-        // Спрайт воробья (атлас)
-        private Bitmap sparrowAtlas;
-        private int spriteFrameWidth = 64;
-        private int spriteFrameHeight = 64;
-        private int spriteFrameCount = 4;
-        private int currentSpriteFrame = 0;
-        private float spriteTimer = 0.0f;
-        private const float SPRITE_FRAME_TIME = 0.15f;
-
-        // ID текстур для каждого кадра
-        private uint[] spriteTextures;
-
-        // Спрайт с фильтром "Акварелизация"
-        private uint[] spriteTexturesWatercolor;
-
+        private float animTime = 0f;
+        private Stopwatch clock = new Stopwatch();
+        private double lastTime = 0, fpsAccum = 0;
+        private int fpsFrames = 0;
         private Glu.GLUquadric quadric;
+
+        // === Камера ===
+        private float camYaw = 0f, camPitch = 28f, camDist = 26f;
+        private int camMode = 0; // 0 - сцена, 1 - воробей, 2 - крокодил
+        private bool rightDown = false;
+        private int lastMx, lastMy;
+        private double[] mvMatrix = new double[16];
+        private double[] prMatrix = new double[16];
+        private int[] viewport = new int[4];
+
+        // === Освещение (2 источника) ===
+        private float[][] lightPos = new float[][] { new float[] { 8f, 16f, 10f, 1f }, new float[] { -9f, 6f, 8f, 1f } };
+        private float[] lightBright = { 1.0f, 0.5f };
+        private int[] lightColor = { 0, 1 };
+        private int activeLight = 0;
+        private readonly float[][] lightPalette = new float[][] {
+            new float[] { 1f, 1f, 1f }, new float[] { 1f, 0.85f, 0.6f }, new float[] { 0.6f, 0.8f, 1f },
+            new float[] { 1f, 0.5f, 0.5f }, new float[] { 0.6f, 1f, 0.6f } };
+
+        // === Преобразования золотой миски ===
+        private float bowlScale = 1f, bowlRotY = 0f, bowlRotX = 0f;
+        private bool combActive = false;
+        private float combT = 0f;
+
+        // === Элементы интерфейса, создаваемые из кода ===
+        private ToolStripLabel lblStage, lblTarget, lblLight;
+        private ToolStripMenuItem miFilter, miParticles;
+        private bool prevSnap = false;
 
         public Form1()
         {
             InitializeComponent();
+            AnT.StencilBits = 8;
+            AnT.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Bottom | AnchorStyles.Right;
             AnT.InitializeContexts();
 
             AnT.MouseMove += AnT_MouseMove;
             AnT.MouseDown += AnT_MouseDown;
             AnT.MouseUp += AnT_MouseUp;
+            AnT.MouseWheel += AnT_MouseWheel;
+            AnT.MouseEnter += (s, e) => AnT.Focus();
 
             this.KeyPreview = true;
             this.KeyDown += Form1_KeyDown;
+            this.FormClosing += (s, e) => CloseSounds();
+
+            BuildMenus();
         }
 
-        // === ЗАГРУЗКА ФОРМЫ ===
+        // === ЗАГРУЗКА ===
         private void Form1_Load(object sender, EventArgs e)
         {
             Glut.glutInit();
             Glut.glutInitDisplayMode(Glut.GLUT_RGB | Glut.GLUT_DOUBLE | Glut.GLUT_DEPTH);
 
             Gl.glClearColor(0.5f, 0.7f, 1.0f, 1.0f);
-            Gl.glViewport(0, 0, AnT.Width, AnT.Height);
-
-            Gl.glMatrixMode(Gl.GL_PROJECTION);
-            Gl.glLoadIdentity();
-            Glu.gluPerspective(45.0, (double)AnT.Width / AnT.Height, 0.1, 200.0);
-
-            Gl.glMatrixMode(Gl.GL_MODELVIEW);
-            Gl.glLoadIdentity();
-
             Gl.glEnable(Gl.GL_DEPTH_TEST);
-            Gl.glEnable(Gl.GL_LIGHTING);
-            Gl.glEnable(Gl.GL_LIGHT0);
-            Gl.glEnable(Gl.GL_COLOR_MATERIAL);
             Gl.glEnable(Gl.GL_NORMALIZE);
+            Gl.glEnable(Gl.GL_COLOR_MATERIAL);
+            Gl.glColorMaterial(Gl.GL_FRONT_AND_BACK, Gl.GL_AMBIENT_AND_DIFFUSE);
+            Gl.glLightModeli(Gl.GL_LIGHT_MODEL_TWO_SIDE, Gl.GL_TRUE);
+            Gl.glLightModelfv(Gl.GL_LIGHT_MODEL_AMBIENT, new float[] { 0.15f, 0.15f, 0.15f, 1f });
+            Gl.glMaterialfv(Gl.GL_FRONT_AND_BACK, Gl.GL_SPECULAR, new float[] { 0.25f, 0.25f, 0.25f, 1f });
+            Gl.glMaterialf(Gl.GL_FRONT_AND_BACK, Gl.GL_SHININESS, 25f);
+            Gl.glShadeModel(Gl.GL_SMOOTH);
             Gl.glEnable(Gl.GL_BLEND);
             Gl.glBlendFunc(Gl.GL_SRC_ALPHA, Gl.GL_ONE_MINUS_SRC_ALPHA);
+            Gl.glEnable(Gl.GL_POINT_SMOOTH);
+
             quadric = Glu.gluNewQuadric();
+            Glu.gluQuadricNormals(quadric, Glu.GLU_SMOOTH);
+            Glu.gluQuadricTexture(quadric, Gl.GL_TRUE);
+
+            LoadAllTextures();
+            LoadSpriteAtlas();
+            LoadSounds();
+            InitBowlProfile();
+            InitStations();
+            ResetWorld();
+            ApplyAmbient();
 
             glInitialized = true;
-
-            // Генерируем фрактал "Бинарное дерево"
-            fractalBranches.Clear();
-            GenerateBinaryTree(AnT.Width / 2f, 0, 120, 0, 0);
-
-            // Загрузка атласа спрайта воробья
-            try
-            {
-                string atlasPath = Path.Combine(Application.StartupPath, "sparrow_atlas.png");
-                if (File.Exists(atlasPath))
-                {
-                    sparrowAtlas = new Bitmap(atlasPath);
-                    spriteFrameWidth = sparrowAtlas.Width / spriteFrameCount;
-                    spriteFrameHeight = sparrowAtlas.Height;
-
-                    // Загружаем текстуры для всех кадров сразу
-                    spriteTextures = new uint[spriteFrameCount];
-                    for (int i = 0; i < spriteFrameCount; i++)
-                    {
-                        Bitmap frame = GetSpriteFrame(sparrowAtlas, i);
-                        Bitmap frameRGBA = new Bitmap(frame.Width, frame.Height, PixelFormat.Format32bppArgb);
-                        using (Graphics g = Graphics.FromImage(frameRGBA)) { g.DrawImage(frame, 0, 0); }
-
-                        spriteTextures[i] = LoadTextureFromBitmap(frameRGBA);
-
-                        frame.Dispose();
-                        frameRGBA.Dispose();
-                    }
-
-                    // Загружаем текстуры с фильтром "Акварелизация"
-                    spriteTexturesWatercolor = new uint[spriteFrameCount];
-                    for (int i = 0; i < spriteFrameCount; i++)
-                    {
-                        Bitmap frame = GetSpriteFrame(sparrowAtlas, i);
-                        Bitmap frameRGBA = new Bitmap(frame.Width, frame.Height, PixelFormat.Format32bppArgb);
-                        using (Graphics g = Graphics.FromImage(frameRGBA)) { g.DrawImage(frame, 0, 0); }
-
-                        // Применяем фильтр "Акварелизация"
-                        Bitmap filtered = ApplyWatercolorFilter(frameRGBA);
-                        spriteTexturesWatercolor[i] = LoadTextureFromBitmap(filtered);
-
-                        frame.Dispose();
-                        frameRGBA.Dispose();
-                        filtered.Dispose();
-                    }
-                }
-                else
-                {
-                    MessageBox.Show("Файл sparrow_atlas.png не найден рядом с .exe", "Внимание");
-                }
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show("Ошибка загрузки атласа: " + ex.Message);
-            }
-
+            clock.Start();
             RenderTimer.Start();
         }
 
         // === ТАЙМЕР ===
         private void RenderTimer_Tick(object sender, EventArgs e)
         {
-            frameCount++;
-            if (frameCount >= 60)
+            if (!glInitialized) return;
+            double now = clock.Elapsed.TotalSeconds;
+            float dt = (float)(now - lastTime);
+            lastTime = now;
+            fpsAccum += dt; fpsFrames++;
+            if (fpsAccum >= 1.0)
             {
-                fps = frameCount;
-                frameCount = 0;
-                toolStripLabelFPS.Text = $"FPS: {fps}";
+                toolStripLabelFPS.Text = "FPS: " + (int)(fpsFrames / fpsAccum);
+                fpsAccum = 0; fpsFrames = 0;
             }
+            if (dt > 0.05f) dt = 0.05f;
+            if (dt <= 0f) dt = 0.001f;
 
+            Update(dt);
+            Draw();
+
+            toolStripLabelScene.Text = "Сцена: " + sceneNames[currentScene];
+            lblStage.Text = "Этап: " + Math.Min(stage, 9) + "/9";
+            lblTarget.Text = stage < 9 ? "Цель: " + stations[stage].name : "Конец";
+            lblLight.Text = "Свет " + (activeLight + 1) + ": " + (int)(lightBright[activeLight] * 100) + "%";
+        }
+
+        private void Update(float dt)
+        {
             if (animationEnabled)
             {
-                time += 0.05f;
-                spriteTimer += 0.016f;
+                animTime += dt;
+                spriteTimer += dt;
                 if (spriteTimer >= SPRITE_FRAME_TIME)
                 {
-                    spriteTimer = 0.0f;
+                    spriteTimer = 0f;
                     currentSpriteFrame = (currentSpriteFrame + 1) % spriteFrameCount;
                 }
             }
-
-            // Плавный поворот к целевому углу
-            float diff = sparrowTargetAngle - sparrowAngle;
-            if (diff > 180) diff -= 360;
-            if (diff < -180) diff += 360;
-
-            float rotateSpeed = 6.0f;
-            if (Math.Abs(diff) < rotateSpeed)
-                sparrowAngle = sparrowTargetAngle;
-            else
-                sparrowAngle += Math.Sign(diff) * rotateSpeed;
-
-            if (sparrowAngle >= 360) sparrowAngle -= 360;
-            if (sparrowAngle < 0) sparrowAngle += 360;
-
-            Draw();
-            toolStripLabelScene.Text = $"Сцена: {sceneNames[currentScene]}";
+            if (currentScene == 0)
+            {
+                HandleInput3D(dt);
+                UpdatePhysics(dt);
+                UpdateStory(dt);
+                UpdateParticles(dt);
+                UpdateTransform(dt);
+            }
+            else if (currentScene == 1)
+            {
+                float d = stage - markerU;
+                float step = 2f * dt;
+                markerU += Math.Max(-step, Math.Min(step, d));
+            }
         }
 
         // === ОТРИСОВКА ===
         private void Draw()
         {
-            if (!glInitialized) return;
+            if (AnT.Width <= 0 || AnT.Height <= 0) return;
+            Gl.glViewport(0, 0, AnT.Width, AnT.Height);
+            Gl.glClear(Gl.GL_COLOR_BUFFER_BIT | Gl.GL_DEPTH_BUFFER_BIT | Gl.GL_STENCIL_BUFFER_BIT);
 
-            Gl.glClear(Gl.GL_COLOR_BUFFER_BIT | Gl.GL_DEPTH_BUFFER_BIT);
-            Gl.glLoadIdentity();
-
-            Glu.gluLookAt(camX, camY, camZ, 0, 0, 0, 0, 1, 0);
-
-            if (lightingEnabled)
-            {
-                Gl.glEnable(Gl.GL_LIGHTING);
-                Gl.glEnable(Gl.GL_LIGHT0);
-                float[] lightPos = { 10.0f, 20.0f, 10.0f, 1.0f };
-                Gl.glLightfv(Gl.GL_LIGHT0, Gl.GL_POSITION, lightPos);
-            }
-            else
-            {
-                Gl.glDisable(Gl.GL_LIGHTING);
-            }
-
-            if (currentScene == 0)
-                Draw3DScene();
-            else if (currentScene == 1)
-                Draw2DVectorScene();
-            else if (currentScene == 2)
-                Draw2DRasterScene();
+            if (currentScene == 0) Draw3DScene();
+            else if (currentScene == 1) Draw2DVectorScene();
+            else Draw2DRasterScene();
 
             Gl.glFlush();
             AnT.Invalidate();
         }
 
-        // ==========================================
-        // 3D СЦЕНА (Зоопарк)
-        // ==========================================
-        private void Draw3DScene()
-        {
-            // Земля
-            Gl.glPushMatrix();
-            Gl.glColor3f(0.2f, 0.8f, 0.2f);
-            Gl.glTranslated(0, -0.1f, 0);
-            Gl.glScaled(20, 0.1, 20);
-            Glut.glutSolidCube(1.0f);
-            Gl.glPopMatrix();
-
-            // Воробей
-            DrawSparrow();
-        }
-
-        private void DrawSparrow()
-        {
-            Gl.glPushMatrix();
-            Gl.glTranslatef(sparrowX, sparrowY, sparrowZ);
-            Gl.glRotatef(sparrowAngle, 0, 1, 0);
-
-            float wingAngle = animationEnabled ? (float)Math.Sin(time * 10) * 25 : 0;
-            float tailAngle = animationEnabled ? (float)Math.Sin(time * 6) * 10 : 0;
-
-            // Тело
-            Gl.glColor3f(0.55f, 0.38f, 0.20f);
-            Gl.glPushMatrix();
-            Gl.glScaled(0.45f, 0.40f, 0.70f);
-            Glut.glutSolidSphere(1.0, 20, 20);
-            Gl.glPopMatrix();
-
-            // Голова
-            Gl.glPushMatrix();
-            Gl.glTranslatef(0.0f, 0.35f, -0.55f);
-            Gl.glColor3f(0.60f, 0.45f, 0.25f);
-            Gl.glScaled(0.32f, 0.32f, 0.32f);
-            Glut.glutSolidSphere(1.0, 16, 16);
-            Gl.glPopMatrix();
-
-            // Шапочка
-            Gl.glPushMatrix();
-            Gl.glTranslatef(0.0f, 0.68f, -0.55f);
-            Gl.glColor3f(0.20f, 0.12f, 0.06f);
-            Gl.glScaled(0.30f, 0.10f, 0.30f);
-            Glut.glutSolidSphere(1.0, 12, 12);
-            Gl.glPopMatrix();
-
-            // Глаза
-            Gl.glColor3f(0.05f, 0.05f, 0.05f);
-            Gl.glPushMatrix();
-            Gl.glTranslatef(-0.26f, 0.40f, -0.75f);
-            Gl.glScaled(0.07f, 0.07f, 0.07f);
-            Glut.glutSolidSphere(1.0, 8, 8);
-            Gl.glPopMatrix();
-
-            Gl.glPushMatrix();
-            Gl.glTranslatef(0.26f, 0.40f, -0.75f);
-            Gl.glScaled(0.07f, 0.07f, 0.07f);
-            Glut.glutSolidSphere(1.0, 8, 8);
-            Gl.glPopMatrix();
-
-            // Клюв
-            Gl.glPushMatrix();
-            Gl.glTranslatef(0.0f, 0.32f, -0.8f);
-            Gl.glRotatef(180, 1, 0, 0);
-            Gl.glColor3f(0.95f, 0.70f, 0.10f);
-            Glut.glutSolidCone(0.08, 0.25, 10, 10);
-            Gl.glPopMatrix();
-
-            // Хвост
-            Gl.glPushMatrix();
-            Gl.glTranslatef(0.0f, 0.10f, 0.45f);
-            Gl.glRotatef(20 + tailAngle, 1, 0, 0);
-            Gl.glTranslatef(0.0f, 0.0f, 0.25f);
-            Gl.glColor3f(0.35f, 0.22f, 0.10f);
-            Gl.glScaled(0.30f, 0.08f, 0.50f);
-            Glut.glutSolidCube(1.0f);
-            Gl.glPopMatrix();
-
-            // Лапки
-            Gl.glColor3f(0.90f, 0.70f, 0.20f);
-            Gl.glPushMatrix();
-            Gl.glTranslatef(-0.12f, -0.40f, 0.05f);
-            Gl.glRotatef(-90, 1, 0, 0);
-            Glu.gluCylinder(quadric, 0.025, 0.025, 0.25, 8, 8);
-            Gl.glPopMatrix();
-
-            Gl.glPushMatrix();
-            Gl.glTranslatef(0.12f, -0.40f, 0.05f);
-            Gl.glRotatef(-90, 1, 0, 0);
-            Glu.gluCylinder(quadric, 0.025, 0.025, 0.25, 8, 8);
-            Gl.glPopMatrix();
-
-            // Крылья
-            Gl.glColor3f(0.45f, 0.30f, 0.15f);
-            Gl.glPushMatrix();
-            Gl.glTranslatef(-0.42f, 0.10f, 0.0f);
-            Gl.glRotatef(wingAngle, 0, 0, 1);
-            Gl.glScaled(0.35f, 0.10f, 0.45f);
-            Glut.glutSolidSphere(1.0, 12, 12);
-            Gl.glPopMatrix();
-
-            Gl.glPushMatrix();
-            Gl.glTranslatef(0.42f, 0.10f, 0.0f);
-            Gl.glRotatef(-wingAngle, 0, 0, 1);
-            Gl.glScaled(0.35f, 0.10f, 0.45f);
-            Glut.glutSolidSphere(1.0, 12, 12);
-            Gl.glPopMatrix();
-
-            Gl.glPopMatrix();
-        }
-
-        // ==========================================
-        // 2D-ВЕКТОРНАЯ СЦЕНА (Сплайн Безье)
-        // ==========================================
-        private void Draw2DVectorScene()
+        private void Begin2D()
         {
             Gl.glMatrixMode(Gl.GL_PROJECTION);
-            Gl.glPushMatrix();
             Gl.glLoadIdentity();
             Glu.gluOrtho2D(0, AnT.Width, 0, AnT.Height);
-
             Gl.glMatrixMode(Gl.GL_MODELVIEW);
-            Gl.glPushMatrix();
             Gl.glLoadIdentity();
-
+            Gl.glDisable(Gl.GL_DEPTH_TEST);
             Gl.glDisable(Gl.GL_LIGHTING);
-
-            // Фрактал
-            Gl.glColor3f(0.0f, 0.39f, 0.0f);
-            Gl.glLineWidth(2.0f);
-            Gl.glBegin(Gl.GL_LINES);
-            foreach (var (start, end) in fractalBranches)
-            {
-                Gl.glVertex2d(start.X, start.Y);
-                Gl.glVertex2d(end.X, end.Y);
-            }
-            Gl.glEnd();
-            Gl.glLineWidth(1.0f);
-
-            // Кривая Безье
-            Gl.glColor3f(0.8f, 0.2f, 0.2f);
-            Gl.glLineWidth(3.0f);
-            Gl.glBegin(Gl.GL_LINE_STRIP);
-
-            float p0x = 100, p0y = 100;
-            float p1x = 300, p1y = 500;
-            float p2x = 600, p2y = 100;
-            float p3x = 800, p3y = 500;
-
-            for (float t = 0; t <= 1.0f; t += 0.01f)
-            {
-                float x = (float)(Math.Pow(1 - t, 3) * p0x + 3 * Math.Pow(1 - t, 2) * t * p1x + 3 * (1 - t) * Math.Pow(t, 2) * p2x + Math.Pow(t, 3) * p3x);
-                float y = (float)(Math.Pow(1 - t, 3) * p0y + 3 * Math.Pow(1 - t, 2) * t * p1y + 3 * (1 - t) * Math.Pow(t, 2) * p2y + Math.Pow(t, 3) * p3y);
-                Gl.glVertex2d(x, y);
-            }
-            Gl.glEnd();
-
-            Gl.glEnable(Gl.GL_LIGHTING);
-            Gl.glPopMatrix();
-            Gl.glMatrixMode(Gl.GL_PROJECTION);
-            Gl.glPopMatrix();
-            Gl.glMatrixMode(Gl.GL_MODELVIEW);
-        }
-
-        // ==========================================
-        // 2D-РАСТРОВАЯ СЦЕНА (Только спрайт воробья)
-        // ==========================================
-        private void Draw2DRasterScene()
-        {
-            Gl.glMatrixMode(Gl.GL_PROJECTION);
-            Gl.glPushMatrix();
-            Gl.glLoadIdentity();
-            Glu.gluOrtho2D(0, AnT.Width, 0, AnT.Height);
-
-            Gl.glMatrixMode(Gl.GL_MODELVIEW);
-            Gl.glPushMatrix();
-            Gl.glLoadIdentity();
-
-            Gl.glDisable(Gl.GL_LIGHTING);
-            Gl.glEnable(Gl.GL_TEXTURE_2D);
+            Gl.glDisable(Gl.GL_TEXTURE_2D);
             Gl.glEnable(Gl.GL_BLEND);
             Gl.glBlendFunc(Gl.GL_SRC_ALPHA, Gl.GL_ONE_MINUS_SRC_ALPHA);
-            Gl.glColor3f(1, 1, 1);
+            Gl.glColor4f(1f, 1f, 1f, 1f);
+        }
 
-            // Левый спрайт — обычный
-            if (spriteTextures != null && spriteTextures.Length > 0)
-            {
-                Gl.glBindTexture(Gl.GL_TEXTURE_2D, spriteTextures[currentSpriteFrame]);
-
-                float sprX = AnT.Width / 4.0f - spriteFrameWidth / 2.0f;
-                float sprY = (AnT.Height - spriteFrameHeight) / 2.0f;
-
-                Gl.glBegin(Gl.GL_QUADS);
-                Gl.glTexCoord2f(0, 0); Gl.glVertex2f(sprX, sprY);
-                Gl.glTexCoord2f(1, 0); Gl.glVertex2f(sprX + spriteFrameWidth, sprY);
-                Gl.glTexCoord2f(1, 1); Gl.glVertex2f(sprX + spriteFrameWidth, sprY + spriteFrameHeight);
-                Gl.glTexCoord2f(0, 1); Gl.glVertex2f(sprX, sprY + spriteFrameHeight);
-                Gl.glEnd();
-            }
-
-            // Правый спрайт — с фильтром "Акварелизация"
-            if (spriteTexturesWatercolor != null && spriteTexturesWatercolor.Length > 0)
-            {
-                Gl.glBindTexture(Gl.GL_TEXTURE_2D, spriteTexturesWatercolor[currentSpriteFrame]);
-
-                float sprX = 3.0f * AnT.Width / 4.0f - spriteFrameWidth / 2.0f;
-                float sprY = (AnT.Height - spriteFrameHeight) / 2.0f;
-
-                Gl.glBegin(Gl.GL_QUADS);
-                Gl.glTexCoord2f(0, 0); Gl.glVertex2f(sprX, sprY);
-                Gl.glTexCoord2f(1, 0); Gl.glVertex2f(sprX + spriteFrameWidth, sprY);
-                Gl.glTexCoord2f(1, 1); Gl.glVertex2f(sprX + spriteFrameWidth, sprY + spriteFrameHeight);
-                Gl.glTexCoord2f(0, 1); Gl.glVertex2f(sprX, sprY + spriteFrameHeight);
-                Gl.glEnd();
-            }
-
-            Gl.glDisable(Gl.GL_TEXTURE_2D);
-            Gl.glDisable(Gl.GL_BLEND);
+        private void SetupLights()
+        {
+            if (!lightingEnabled) { Gl.glDisable(Gl.GL_LIGHTING); return; }
             Gl.glEnable(Gl.GL_LIGHTING);
-
-            Gl.glPopMatrix();
-            Gl.glMatrixMode(Gl.GL_PROJECTION);
-            Gl.glPopMatrix();
-            Gl.glMatrixMode(Gl.GL_MODELVIEW);
-        }
-
-        // ==========================================
-        // ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
-        // ==========================================
-
-        // Фильтр "Акварелизация"
-        private Bitmap ApplyWatercolorFilter(Bitmap original)
-        {
-            Bitmap result = new Bitmap(original.Width, original.Height);
-
-            for (int x = 1; x < original.Width - 1; x++)
+            for (int i = 0; i < 2; i++)
             {
-                for (int y = 1; y < original.Height - 1; y++)
-                {
-                    int r = 0, g = 0, b = 0;
-                    for (int i = -1; i <= 1; i++)
-                    {
-                        for (int j = -1; j <= 1; j++)
-                        {
-                            Color pixel = original.GetPixel(x + i, y + j);
-                            r += pixel.R;
-                            g += pixel.G;
-                            b += pixel.B;
-                        }
-                    }
-                    r /= 9; g /= 9; b /= 9;
-
-                    r = Math.Min(255, r + 20);
-                    g = Math.Min(255, g + 20);
-                    b = Math.Min(255, b + 20);
-
-                    // Сохраняем альфа-канал из исходного пикселя
-                    Color orig = original.GetPixel(x, y);
-                    result.SetPixel(x, y, Color.FromArgb(orig.A, r, g, b));
-                }
+                int id = Gl.GL_LIGHT0 + i;
+                float[] c = lightPalette[lightColor[i]];
+                float b = lightBright[i];
+                float am = i == 0 ? 0.22f : 0f;
+                Gl.glLightfv(id, Gl.GL_POSITION, lightPos[i]);
+                Gl.glLightfv(id, Gl.GL_DIFFUSE, new float[] { c[0] * b, c[1] * b, c[2] * b, 1f });
+                Gl.glLightfv(id, Gl.GL_SPECULAR, new float[] { c[0] * b * 0.5f, c[1] * b * 0.5f, c[2] * b * 0.5f, 1f });
+                Gl.glLightfv(id, Gl.GL_AMBIENT, new float[] { c[0] * am, c[1] * am, c[2] * am, 1f });
+                Gl.glEnable(id);
             }
-            return result;
         }
 
-        // Извлекает один кадр из горизонтального атласа
-        private Bitmap GetSpriteFrame(Bitmap atlas, int frameIndex)
-        {
-            Rectangle srcRect = new Rectangle(
-                frameIndex * spriteFrameWidth, 0,
-                spriteFrameWidth, spriteFrameHeight);
+        // === ВВОД (клавиатура опрашивается каждый кадр) ===
+        private static float Clamp(float v, float a, float b) { return v < a ? a : (v > b ? b : v); }
 
-            Bitmap frame = new Bitmap(spriteFrameWidth, spriteFrameHeight);
-            using (Graphics g = Graphics.FromImage(frame))
+        private static float LerpAngle(float a, float b, float t)
+        {
+            float d = b - a;
+            while (d > 180f) d -= 360f;
+            while (d < -180f) d += 360f;
+            return a + d * Math.Min(1f, t);
+        }
+
+        private void HandleInput3D(float dt)
+        {
+            Body sp = bodies[SPARROW];
+            Body cr = bodies[CROC];
+            float yawR = camYaw * (float)Math.PI / 180f;
+            float fx = -(float)Math.Sin(yawR), fz = -(float)Math.Cos(yawR);
+            float rx = (float)Math.Cos(yawR), rz = -(float)Math.Sin(yawR);
+
+            // --- воробей: WASD, Space, Shift ---
+            float f = 0, r = 0, up = 0;
+            if (Down(Keys.W)) f += 1; if (Down(Keys.S)) f -= 1;
+            if (Down(Keys.D)) r += 1; if (Down(Keys.A)) r -= 1;
+            if (Down(Keys.Space)) up += 1; if (Down(Keys.ShiftKey)) up -= 1;
+            float ax = fx * f + rx * r, az = fz * f + rz * r;
+            if (f != 0 || r != 0) gotoActive = false;
+            if (gotoActive)
             {
-                g.DrawImage(atlas, new Rectangle(0, 0, spriteFrameWidth, spriteFrameHeight),
-                            srcRect, GraphicsUnit.Pixel);
+                float dx = gotoX - sp.x, dz = gotoZ - sp.z;
+                float d = (float)Math.Sqrt(dx * dx + dz * dz);
+                if (d < 0.6f) gotoActive = false;
+                else { ax = dx / d; az = dz / d; }
             }
-            return frame;
+            float l = (float)Math.Sqrt(ax * ax + az * az);
+            if (l > 1f) { ax /= l; az /= l; }
+            sp.vx += ax * 30f * dt; sp.vz += az * 30f * dt; sp.vy += up * 22f * dt;
+
+            // --- крокодил: стрелки ---
+            f = 0; r = 0;
+            if (Down(Keys.Up)) f += 1; if (Down(Keys.Down)) f -= 1;
+            if (Down(Keys.Right)) r += 1; if (Down(Keys.Left)) r -= 1;
+            ax = fx * f + rx * r; az = fz * f + rz * r;
+            l = (float)Math.Sqrt(ax * ax + az * az);
+            if (l > 1f) { ax /= l; az /= l; }
+            cr.vx += ax * 16f * dt; cr.vz += az * 16f * dt;
+
+            bool snap = Down(Keys.RControlKey);
+            if (snap && !prevSnap) CrocSnap();
+            prevSnap = snap;
+
+            if (sp.vx * sp.vx + sp.vz * sp.vz > 0.2f)
+                sparrowAngle = LerpAngle(sparrowAngle, (float)(Math.Atan2(-sp.vx, -sp.vz) * 180.0 / Math.PI), 10f * dt);
+            if (cr.vx * cr.vx + cr.vz * cr.vz > 0.2f)
+                crocAngle = LerpAngle(crocAngle, (float)(Math.Atan2(cr.vx, cr.vz) * 180.0 / Math.PI), 6f * dt);
+
+            // --- камера ---
+            if (Down(Keys.Q)) camYaw -= 60f * dt;
+            if (Down(Keys.E)) camYaw += 60f * dt;
+            if (Down(Keys.Z)) camPitch = Math.Min(85f, camPitch + 40f * dt);
+            if (Down(Keys.X)) camPitch = Math.Max(5f, camPitch - 40f * dt);
+            if (Down(Keys.PageUp)) camDist = Math.Max(6f, camDist - 15f * dt);
+            if (Down(Keys.PageDown)) camDist = Math.Min(60f, camDist + 15f * dt);
+
+            // --- свет ---
+            float[] lp = lightPos[activeLight];
+            float ls = 10f * dt;
+            if (Down(Keys.J)) lp[0] -= ls; if (Down(Keys.L)) lp[0] += ls;
+            if (Down(Keys.I)) lp[2] -= ls; if (Down(Keys.K)) lp[2] += ls;
+            if (Down(Keys.U)) lp[1] += ls; if (Down(Keys.O)) lp[1] -= ls;
+            lp[0] = Clamp(lp[0], -25f, 25f); lp[2] = Clamp(lp[2], -25f, 25f); lp[1] = Clamp(lp[1], 4f, 30f);
+            if (Down(Keys.N)) lightBright[activeLight] = Math.Min(1.5f, lightBright[activeLight] + 0.6f * dt);
+            if (Down(Keys.B)) lightBright[activeLight] = Math.Max(0.05f, lightBright[activeLight] - 0.6f * dt);
+
+            // --- преобразования золотой миски ---
+            if (Down(Keys.D1)) bowlScale = Math.Max(0.4f, bowlScale - 1.0f * dt);
+            if (Down(Keys.D2)) bowlScale = Math.Min(2.5f, bowlScale + 1.0f * dt);
+            if (Down(Keys.D3)) bowlRotY += 90f * dt;
+            if (Down(Keys.D4)) bowlRotX += 90f * dt;
         }
 
-        // Загрузка текстуры из Bitmap в OpenGL
-        private uint LoadTextureFromBitmap(Bitmap bmp)
+        private void UpdateTransform(float dt)
         {
-            uint texId = 0;
-            Gl.glGenTextures(1, out texId);
-            Gl.glBindTexture(Gl.GL_TEXTURE_2D, texId);
-
-            Gl.glTexParameteri(Gl.GL_TEXTURE_2D, Gl.GL_TEXTURE_MIN_FILTER, Gl.GL_LINEAR);
-            Gl.glTexParameteri(Gl.GL_TEXTURE_2D, Gl.GL_TEXTURE_MAG_FILTER, Gl.GL_LINEAR);
-
-            byte[] pixels = BitmapToByteArrayRGBA(bmp);
-
-            Gl.glTexImage2D(Gl.GL_TEXTURE_2D, 0, Gl.GL_RGBA,
-                            bmp.Width, bmp.Height, 0,
-                            Gl.GL_RGBA, Gl.GL_UNSIGNED_BYTE, pixels);
-
-            return texId;
+            if (!combActive) return;
+            combT += dt / 2.5f;
+            if (combT >= 1f) { combActive = false; combT = 0f; }
         }
 
-        // Преобразование Bitmap в массив байтов RGBA (с переворотом по Y)
-        private byte[] BitmapToByteArrayRGBA(Bitmap bmp)
-        {
-            int width = bmp.Width;
-            int height = bmp.Height;
-            byte[] result = new byte[width * height * 4];
+        private void StartCombined() { combActive = true; combT = 0f; }
 
-            BitmapData data = bmp.LockBits(
-                new Rectangle(0, 0, width, height),
-                ImageLockMode.ReadOnly,
-                PixelFormat.Format32bppArgb);
-
-            try
-            {
-                unsafe
-                {
-                    byte* ptr = (byte*)data.Scan0;
-                    int stride = data.Stride;
-
-                    for (int y = 0; y < height; y++)
-                    {
-                        int srcY = height - 1 - y;
-                        byte* row = ptr + srcY * stride;
-
-                        for (int x = 0; x < width; x++)
-                        {
-                            int idx = (y * width + x) * 4;
-                            result[idx + 0] = row[x * 4 + 2]; // R
-                            result[idx + 1] = row[x * 4 + 1]; // G
-                            result[idx + 2] = row[x * 4 + 0]; // B
-                            result[idx + 3] = row[x * 4 + 3]; // A
-                        }
-                    }
-                }
-            }
-            finally
-            {
-                bmp.UnlockBits(data);
-            }
-
-            return result;
-        }
-
-        // Генерация бинарного дерева
-        private List<(PointF start, PointF end)> fractalBranches = new List<(PointF, PointF)>();
-
-        private void GenerateBinaryTree(float x, float y, float length, float angleDeg, int iteration)
-        {
-            if (iteration > 7) return;
-
-            float rad = (float)(angleDeg * Math.PI / 180);
-            float endX = x + length * (float)Math.Sin(rad);
-            float endY = y + length * (float)Math.Cos(rad);
-
-            fractalBranches.Add((new PointF(x, y), new PointF(endX, endY)));
-
-            float newLength = length * 0.72f;
-            GenerateBinaryTree(endX, endY, newLength, angleDeg - 25, iteration + 1);
-            GenerateBinaryTree(endX, endY, newLength, angleDeg + 25, iteration + 1);
-        }
-
-        // === УПРАВЛЕНИЕ ===
         private void Form1_KeyDown(object sender, KeyEventArgs e)
         {
-            float speed = 0.5f;
             switch (e.KeyCode)
             {
-                case Keys.W: sparrowZ -= speed; sparrowTargetAngle = 0f; break;
-                case Keys.S: sparrowZ += speed; sparrowTargetAngle = 180f; break;
-                case Keys.A: sparrowX -= speed; sparrowTargetAngle = 90f; break;
-                case Keys.D: sparrowX += speed; sparrowTargetAngle = -90f; break;
-                case Keys.Space: sparrowY += speed; break;
-                case Keys.ShiftKey: sparrowY -= speed; break;
+                case Keys.F1: currentScene = 0; break;
+                case Keys.F2: currentScene = 1; break;
+                case Keys.F3: currentScene = 2; break;
+                case Keys.P: animationEnabled = !animationEnabled; break;
+                case Keys.H: shadowsEnabled = !shadowsEnabled; break;
+                case Keys.T: perspective = !perspective; break;
+                case Keys.F: filterEnabled = !filterEnabled; break;
+                case Keys.G: particlesEnabled = !particlesEnabled; break;
+                case Keys.F4: soundEnabled = !soundEnabled; ApplyAmbient(); break;
+                case Keys.C: camMode = (camMode + 1) % 3; break;
+                case Keys.Y: activeLight = 1 - activeLight; break;
+                case Keys.M: lightColor[activeLight] = (lightColor[activeLight] + 1) % lightPalette.Length; break;
+                case Keys.R: if (glInitialized) ResetWorld(); break;
+                case Keys.D5: StartCombined(); break;
+            }
+            SyncMenus();
+        }
+
+        // === МЫШЬ ===
+        private void AnT_MouseMove(object sender, MouseEventArgs e)
+        {
+            toolStripLabelMouseX.Text = "Mouse X: " + e.X;
+            toolStripLabelMouseY.Text = "Mouse Y: " + e.Y;
+            if (currentScene == 0 && rightDown)
+            {
+                camYaw -= (e.X - lastMx) * 0.4f;
+                camPitch = Clamp(camPitch + (e.Y - lastMy) * 0.3f, 5f, 85f);
+            }
+            if (currentScene == 1 && dragIdx >= 0)
+            {
+                LayoutMap();
+                float nx = Clamp((e.X - mapX) / mapW, 0.02f, 0.98f);
+                float ny = Clamp((AnT.Height - e.Y - mapY) / mapH, 0.03f, 0.97f);
+                mapPts[dragIdx] = new PointF(nx, ny);
+            }
+            lastMx = e.X; lastMy = e.Y;
+        }
+
+        private void AnT_MouseDown(object sender, MouseEventArgs e)
+        {
+            lastMx = e.X; lastMy = e.Y;
+            if (currentScene == 0)
+            {
+                if (e.Button == MouseButtons.Right) rightDown = true;
+                else if (e.Button == MouseButtons.Left) SetSparrowTarget(e.X, e.Y);
+            }
+            else if (currentScene == 1 && e.Button == MouseButtons.Left)
+            {
+                LayoutMap();
+                float best = 16f; dragIdx = -1;
+                for (int i = 0; i < mapPts.Length; i++)
+                {
+                    PointF p = MapPx(mapPts[i]);
+                    float dx = p.X - e.X, dy = p.Y - (AnT.Height - e.Y);
+                    float d = (float)Math.Sqrt(dx * dx + dy * dy);
+                    if (d < best) { best = d; dragIdx = i; }
+                }
             }
         }
 
-        private void AnT_MouseMove(object sender, MouseEventArgs e)
+        private void AnT_MouseUp(object sender, MouseEventArgs e)
         {
-            Mcoord_X = e.X;
-            Mcoord_Y = e.Y;
-            toolStripLabelMouseX.Text = $"Mouse X: {Mcoord_X:F0}";
-            toolStripLabelMouseY.Text = $"Mouse Y: {Mcoord_Y:F0}";
+            rightDown = false;
+            dragIdx = -1;
         }
 
-        private void AnT_MouseDown(object sender, MouseEventArgs e) { isMouseDown = true; }
-        private void AnT_MouseUp(object sender, MouseEventArgs e) { isMouseDown = false; }
+        private void AnT_MouseWheel(object sender, MouseEventArgs e)
+        {
+            camDist = Clamp(camDist - e.Delta * 0.01f, 6f, 60f);
+        }
 
-        // === МЕНЮ И КНОПКИ ===
+        private void SetSparrowTarget(int mx, int my)
+        {
+            double ox, oy, oz, fx, fy, fz;
+            double wy = viewport[3] - my;
+            Glu.gluUnProject(mx, wy, 0.0, mvMatrix, prMatrix, viewport, out ox, out oy, out oz);
+            Glu.gluUnProject(mx, wy, 1.0, mvMatrix, prMatrix, viewport, out fx, out fy, out fz);
+            double dy = fy - oy;
+            if (Math.Abs(dy) < 1e-9) return;
+            double t = -oy / dy;
+            if (t < 0) return;
+            gotoX = Clamp((float)(ox + t * (fx - ox)), -13.5f, 13.5f);
+            gotoZ = Clamp((float)(oz + t * (fz - oz)), -13.5f, 13.5f);
+            gotoActive = true;
+        }
+
+        // === МЕНЮ ===
+        private ToolStripMenuItem MakeItem(string text, EventHandler h)
+        {
+            return new ToolStripMenuItem(text, null, h);
+        }
+
+        private void BuildMenus()
+        {
+            перспективнаяПроекцияToolStripMenuItem.Click += (s, e) => { perspective = true; SyncMenus(); };
+            ортогональнаяПроекцияToolStripMenuItem.Click += (s, e) => { perspective = false; SyncMenus(); };
+
+            тениToolStripMenuItem.CheckOnClick = true; тениToolStripMenuItem.Checked = true;
+            тениToolStripMenuItem.Click += (s, e) => shadowsEnabled = тениToolStripMenuItem.Checked;
+            освещениеToolStripMenuItem.CheckOnClick = true; освещениеToolStripMenuItem.Checked = true;
+            освещениеToolStripMenuItem.Click += (s, e) => lightingEnabled = освещениеToolStripMenuItem.Checked;
+            анимацияToolStripMenuItem.CheckOnClick = true; анимацияToolStripMenuItem.Checked = true;
+            анимацияToolStripMenuItem.Click += (s, e) => animationEnabled = анимацияToolStripMenuItem.Checked;
+            звукToolStripMenuItem.CheckOnClick = true; звукToolStripMenuItem.Checked = true;
+            звукToolStripMenuItem.Click += (s, e) => { soundEnabled = звукToolStripMenuItem.Checked; ApplyAmbient(); };
+
+            miFilter = new ToolStripMenuItem("Фильтр «акварелизация»") { CheckOnClick = true, Checked = true };
+            miFilter.Click += (s, e) => filterEnabled = miFilter.Checked;
+            miParticles = new ToolStripMenuItem("Система частиц") { CheckOnClick = true, Checked = true };
+            miParticles.Click += (s, e) => particlesEnabled = miParticles.Checked;
+            настройкиToolStripMenuItem.DropDownItems.Add(miFilter);
+            настройкиToolStripMenuItem.DropDownItems.Add(miParticles);
+
+            ToolStripMenuItem ctl = new ToolStripMenuItem("Управление");
+            ctl.DropDownItems.Add(MakeItem("Масштаб миски + (2)", (s, e) => bowlScale = Math.Min(2.5f, bowlScale + 0.2f)));
+            ctl.DropDownItems.Add(MakeItem("Масштаб миски − (1)", (s, e) => bowlScale = Math.Max(0.4f, bowlScale - 0.2f)));
+            ctl.DropDownItems.Add(MakeItem("Вращение вокруг оси Y (3)", (s, e) => bowlRotY += 15f));
+            ctl.DropDownItems.Add(MakeItem("Вращение вокруг оси X (4)", (s, e) => bowlRotX += 15f));
+            ctl.DropDownItems.Add(MakeItem("Комбинированное преобразование (5)", (s, e) => StartCombined()));
+            ctl.DropDownItems.Add(new ToolStripSeparator());
+            ctl.DropDownItems.Add(MakeItem("Свет: следующий источник (Y)", (s, e) => activeLight = 1 - activeLight));
+            ctl.DropDownItems.Add(MakeItem("Свет: ярче (N)", (s, e) => lightBright[activeLight] = Math.Min(1.5f, lightBright[activeLight] + 0.1f)));
+            ctl.DropDownItems.Add(MakeItem("Свет: темнее (B)", (s, e) => lightBright[activeLight] = Math.Max(0.05f, lightBright[activeLight] - 0.1f)));
+            ctl.DropDownItems.Add(MakeItem("Свет: сменить цвет (M)", (s, e) => lightColor[activeLight] = (lightColor[activeLight] + 1) % lightPalette.Length));
+            ctl.DropDownItems.Add(new ToolStripSeparator());
+            ctl.DropDownItems.Add(MakeItem("Камера: объект слежения (C)", (s, e) => camMode = (camMode + 1) % 3));
+            ctl.DropDownItems.Add(MakeItem("Камера: сброс", (s, e) => { camYaw = 0; camPitch = 28f; camDist = 26f; camMode = 0; }));
+            ctl.DropDownItems.Add(MakeItem("Перезапуск сюжета (R)", (s, e) => { if (glInitialized) ResetWorld(); }));
+            menuStrip1.Items.Insert(menuStrip1.Items.IndexOf(справкаToolStripMenuItem), ctl);
+
+            справкаToolStripMenuItem.DropDownItems.Add(MakeItem("Управление", (s, e) => MessageBox.Show(
+                "Воробей: W A S D, Пробел (вверх), Shift (вниз); ЛКМ по земле — лететь в точку\n" +
+                "Крокодил: стрелки; Правый Ctrl — пасть\n" +
+                "Камера: ПКМ + движение, колесо, Q/E, Z/X, PgUp/PgDn, C — объект слежения\n" +
+                "Свет: I J K L U O — позиция, Y — источник, B/N — яркость, M — цвет\n" +
+                "Золотая миска: 1/2 — масштаб, 3/4 — вращение, 5 — комбинированное\n" +
+                "F1/F2/F3 — сцены, P — анимация, H — тени, T — проекция, F — фильтр, G — частицы, F4 — звук, R — рестарт",
+                "Управление")));
+
+            lblStage = new ToolStripLabel("Этап");
+            lblTarget = new ToolStripLabel("Цель");
+            lblLight = new ToolStripLabel("Свет");
+            toolStrip1.Items.Add(lblStage);
+            toolStrip1.Items.Add(lblTarget);
+            toolStrip1.Items.Add(lblLight);
+            SyncMenus();
+        }
+
+        private void SyncMenus()
+        {
+            перспективнаяПроекцияToolStripMenuItem.Checked = perspective;
+            ортогональнаяПроекцияToolStripMenuItem.Checked = !perspective;
+            тениToolStripMenuItem.Checked = shadowsEnabled;
+            освещениеToolStripMenuItem.Checked = lightingEnabled;
+            анимацияToolStripMenuItem.Checked = animationEnabled;
+            звукToolStripMenuItem.Checked = soundEnabled;
+            miFilter.Checked = filterEnabled;
+            miParticles.Checked = particlesEnabled;
+        }
+
         private void выходToolStripMenuItem_Click(object sender, EventArgs e) { Application.Exit(); }
 
         private void оПрограммеToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            MessageBox.Show("Курсовой проект\nТема: Воссоздание сцены из мультфильма «Где обедал воробей»\nАвтор: Майоров М. С., гр. ПРИ-123", "О программе");
+            MessageBox.Show("Курсовой проект\nТема: Воссоздание сцены из стихотворения «Где обедал воробей?»\nАвтор: Майоров М. С., гр. ПРИ-123", "О программе");
         }
 
         private void dToolStripMenuItem_Click(object sender, EventArgs e) { currentScene = 0; }
@@ -644,10 +484,9 @@ namespace Mayorov_Matvey_PRI_123_course
         private void toolStripButton3D_Click(object sender, EventArgs e) { currentScene = 0; }
         private void toolStripButton2DVec_Click(object sender, EventArgs e) { currentScene = 1; }
         private void toolStripButton2DRast_Click(object sender, EventArgs e) { currentScene = 2; }
-        private void toolStripButtonAnim_Click(object sender, EventArgs e) { animationEnabled = !animationEnabled; }
-        private void toolStripButtonLight_Click(object sender, EventArgs e) { lightingEnabled = !lightingEnabled; }
+        private void toolStripButtonAnim_Click(object sender, EventArgs e) { animationEnabled = !animationEnabled; SyncMenus(); }
+        private void toolStripButtonLight_Click(object sender, EventArgs e) { lightingEnabled = !lightingEnabled; SyncMenus(); }
         private void toolStripButtonExit_Click(object sender, EventArgs e) { Application.Exit(); }
-
         private void toolStrip1_ItemClicked(object sender, ToolStripItemClickedEventArgs e) { }
     }
 }
