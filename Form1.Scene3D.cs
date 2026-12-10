@@ -214,73 +214,137 @@ namespace Mayorov_Matvey_PRI_123_course
             return new float[] { cs * x - sn * z, L[1], sn * x + cs * z, 1f };
         }
 
-        // Каждая плоскость тени использует свой бит трафарета: тень не затемняется дважды
-        private void ShadowStencil(int bit)
+        // Поверхности вольера, на которые падает тень животного (локальные координаты вольера).
+        // q — четырёхугольник видимой стороны поверхности (чуть смещён внутрь вольера).
+        private struct Recv
         {
-            Gl.glStencilMask(bit);
-            Gl.glStencilFunc(Gl.GL_EQUAL, 0, bit);
-            Gl.glStencilOp(Gl.GL_KEEP, Gl.GL_KEEP, Gl.GL_INVERT);
+            public float a, b, c, d;   // плоскость a*x + b*y + c*z + d = 0
+            public float[][] q;
         }
 
-        // Тень животного из вольера на заданную плоскость, обрезанная по границам этой плоскости
-        private void WalledShadow(int i, int bit, float a, float b, float c, float d, float lift, double[][] clips, float[] Ll)
+        private static float[] V(float x, float y, float z) { return new float[] { x, y, z }; }
+
+        private static readonly Recv[] recvs = new Recv[]
         {
-            if (a * Ll[0] + b * Ll[1] + c * Ll[2] + d <= 0.05f) return; // свет за плоскостью
-            Station s = stations[i];
-            ShadowStencil(bit);
+        // пол
+        new Recv { a = 0f, b = 1f, c = 0f, d = -0.08f,
+            q = new float[][] { V(-1.5f, 0.09f, -1.5f), V(1.5f, 0.09f, -1.5f), V(1.5f, 0.09f, 1.5f), V(-1.5f, 0.09f, 1.5f) } },
+        // задняя стена (z = -1.3)
+        new Recv { a = 0f, b = 0f, c = 1f, d = 1.3f,
+            q = new float[][] { V(-1.3f, 0.09f, -1.29f), V(1.3f, 0.09f, -1.29f), V(1.3f, 2.4f, -1.29f), V(-1.3f, 2.4f, -1.29f) } },
+        // левая стена (x = -1.3)
+        new Recv { a = 1f, b = 0f, c = 0f, d = 1.3f,
+            q = new float[][] { V(-1.29f, 0.09f, -1.3f), V(-1.29f, 0.09f, 1.4f), V(-1.29f, 2.4f, 1.4f), V(-1.29f, 2.4f, -1.3f) } },
+        // правая стена (x = +1.3)
+        new Recv { a = -1f, b = 0f, c = 0f, d = 1.3f,
+            q = new float[][] { V(1.29f, 0.09f, -1.3f), V(1.29f, 0.09f, 1.4f), V(1.29f, 2.4f, 1.4f), V(1.29f, 2.4f, -1.3f) } }
+        };
+
+        private void LocalQuad(Station s, float[][] q)
+        {
             Gl.glPushMatrix();
             Gl.glTranslatef(s.x, 0f, s.z);
             Gl.glRotatef(s.rotY, 0, 1, 0);
-            for (int k = 0; k < clips.Length; k++)
-            {
-                Gl.glClipPlane(Gl.GL_CLIP_PLANE0 + k, clips[k]);
-                Gl.glEnable(Gl.GL_CLIP_PLANE0 + k);
-            }
-            Gl.glTranslatef(0f, lift, 0f);
-            Gl.glMultMatrixf(ShadowMatrix(a, b, c, d, Ll));
+            Gl.glBegin(Gl.GL_QUADS);
+            for (int k = 0; k < 4; k++) Gl.glVertex3f(q[k][0], q[k][1], q[k][2]);
+            Gl.glEnd();
+            Gl.glPopMatrix();
+        }
+
+        private void SetColorMask(bool on)
+        {
+            byte v = on ? (byte)1 : (byte)0;
+            Gl.glColorMask(v, v, v, v);
+        }
+
+        // Бит 0x10 трафарета — метка видимой поверхности, бит 0x01 — «здесь уже есть тень»
+        private void WalledShadow(int i, Recv r, float[] Ll)
+        {
+            if (r.a * Ll[0] + r.b * Ll[1] + r.c * Ll[2] + r.d <= 0.05f) return; // свет за плоскостью
+            Station s = stations[i];
+
+            // 1) метка видимой части поверхности (тест глубины отсекает закрытое стенами и решётками)
+            SetColorMask(false);
+            Gl.glEnable(Gl.GL_DEPTH_TEST);
+            Gl.glStencilMask(0x10);
+            Gl.glStencilFunc(Gl.GL_ALWAYS, 0x10, 0x10);
+            Gl.glStencilOp(Gl.GL_KEEP, Gl.GL_KEEP, Gl.GL_REPLACE);
+            LocalQuad(s, r.q);
+
+            // 2) тень рисуется только внутри метки и только один раз на пиксель
+            SetColorMask(true);
+            Gl.glDisable(Gl.GL_DEPTH_TEST);
+            Gl.glStencilMask(0x01);
+            Gl.glStencilFunc(Gl.GL_EQUAL, 0x10, 0x11);
+            Gl.glStencilOp(Gl.GL_KEEP, Gl.GL_KEEP, Gl.GL_INVERT);
+            Gl.glPushMatrix();
+            Gl.glTranslatef(s.x, 0f, s.z);
+            Gl.glRotatef(s.rotY, 0, 1, 0);
+            Gl.glMultMatrixf(ShadowMatrix(r.a, r.b, r.c, r.d, Ll));
             DrawAnimal(i);
             Gl.glPopMatrix();
-            for (int k = 0; k < clips.Length; k++) Gl.glDisable(Gl.GL_CLIP_PLANE0 + k);
+
+            // 3) снять метку
+            SetColorMask(false);
+            Gl.glStencilMask(0x10);
+            Gl.glStencilFunc(Gl.GL_ALWAYS, 0, 0x10);
+            Gl.glStencilOp(Gl.GL_KEEP, Gl.GL_KEEP, Gl.GL_REPLACE);
+            LocalQuad(s, r.q);
+
+            SetColorMask(true);
+            Gl.glEnable(Gl.GL_DEPTH_TEST);
         }
 
         private void DrawShadows()
         {
-            float[] Lg = new float[] { lightPos[0][0], Math.Max(lightPos[0][1], 1f), lightPos[0][2], 1f };
-
             shadowPass = true;
             Gl.glDisable(Gl.GL_LIGHTING);
             Gl.glDisable(Gl.GL_TEXTURE_2D);
             Gl.glDepthMask(Gl.GL_FALSE);
             Gl.glEnable(Gl.GL_STENCIL_TEST);
-            Gl.glColor4f(0f, 0f, 0f, 0.45f);
 
-            // 1) тени на земле от всех объектов, кроме животных в вольерах со стенами
-            ShadowStencil(1);
-            skipWalledAnimals = true;
-            Gl.glPushMatrix();
-            Gl.glTranslatef(0f, 0.1f, 0f);
-            Gl.glMultMatrixf(ShadowMatrix(0f, 1f, 0f, 0f, Lg));
-            DrawDynamicObjects();
-            Gl.glPopMatrix();
-            skipWalledAnimals = false;
-
-            // 2) животные в вольерах: тень на полу, задней и боковых стенах (с обрезкой по стенам)
-            double[] xMin = { 1, 0, 0, 1.3 }, xMax = { -1, 0, 0, 1.3 };
-            double[] zMin = { 0, 0, 1, 1.3 }, zMaxSide = { 0, 0, -1, 1.4 };
-            double[] yMin = { 0, 1, 0, -0.09 }, yMax = { 0, -1, 0, 2.4 };
-            for (int i = 0; i < 8; i++)
+            for (int li = 0; li < 2; li++)
             {
-                Station s = stations[i];
-                if (s.type != 0 && s.type != 2) continue;
-                float[] Ll = ToLocal(s, Lg);
-                WalledShadow(i, 1, 0f, 1f, 0f, 0f, 0.1f, new double[][] { xMin, xMax, zMin }, Ll);              // пол
-                WalledShadow(i, 2, 0f, 0f, 1f, 1.285f, 0f, new double[][] { xMin, xMax, yMin, yMax }, Ll);     // задняя стена
-                WalledShadow(i, 4, 1f, 0f, 0f, 1.285f, 0f, new double[][] { zMin, zMaxSide, yMin, yMax }, Ll); // левая стена
-                WalledShadow(i, 8, -1f, 0f, 0f, 1.285f, 0f, new double[][] { zMin, zMaxSide, yMin, yMax }, Ll); // правая стена
+                float[] Lg = new float[] { lightPos[li][0], Math.Max(lightPos[li][1], 1f), lightPos[li][2], 1f };
+
+                // сила тени зависит от яркости источника
+                float alpha = 0.05f + 0.3f * Clamp(lightBright[li], 0.1f, 1f);
+                Gl.glColor4f(0f, 0f, 0f, alpha);
+
+                // сбросить бит «здесь уже есть тень» для нового источника
+                Gl.glStencilMask(0x01);
+                Gl.glClear(Gl.GL_STENCIL_BUFFER_BIT);
+
+                // 1) тени на земле от всех объектов, кроме животных в вольерах со стенами
+                Gl.glStencilMask(0x01);
+                Gl.glStencilFunc(Gl.GL_EQUAL, 0, 0x01);
+                Gl.glStencilOp(Gl.GL_KEEP, Gl.GL_KEEP, Gl.GL_INVERT);
+                skipWalledAnimals = true;
+                Gl.glPushMatrix();
+                Gl.glTranslatef(0f, 0.1f, 0f);
+                Gl.glMultMatrixf(ShadowMatrix(0f, 1f, 0f, 0f, Lg));
+                DrawDynamicObjects();
+                Gl.glPopMatrix();
+                skipWalledAnimals = false;
+
+                // 2) животные в вольерах: тень на полу и трёх стенах
+                for (int i = 0; i < 8; i++)
+                {
+                    Station s = stations[i];
+                    if (s.type != 0 && s.type != 2) continue;
+                    float[] Ll = ToLocal(s, Lg);
+                    foreach (Recv r in recvs) WalledShadow(i, r, Ll);
+                }
+
+                // WalledShadow меняет цвет маски и тест глубины: возвращаем перед следующим источником
+                Gl.glColor4f(0f, 0f, 0f, alpha);
             }
 
+            // полное восстановление состояния
+            SetColorMask(true);
             Gl.glStencilMask(0xFF);
             Gl.glDisable(Gl.GL_STENCIL_TEST);
+            Gl.glEnable(Gl.GL_DEPTH_TEST);
             Gl.glDepthMask(Gl.GL_TRUE);
             shadowPass = false;
             if (lightingEnabled) Gl.glEnable(Gl.GL_LIGHTING);
